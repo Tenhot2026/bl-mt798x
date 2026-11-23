@@ -6,6 +6,13 @@ UBOOT_DIR=uboot-mtk-20230718-09eda825
 #ATF_DIR=atf-20220606-637ba581b
 ATF_DIR=atf-20240117-bacca82a8
 
+case "${SOC}_${BOARD}" in
+	mt7986_tenhot_wr6000k)
+		UBOOT_DIR=uboot-mtk-20250711
+		ATF_DIR=atf-20250711
+		;;
+esac
+
 if [ -z "$SOC" ] || [ -z "$BOARD" ]; then
 	echo "Usage: SOC=[mt7981|mt7986] BOARD=<board name> MULTI_LAYOUT=[0|1] $0"
 	echo "eg: SOC=mt7981 BOARD=360t7 $0"
@@ -13,6 +20,7 @@ if [ -z "$SOC" ] || [ -z "$BOARD" ]; then
 	echo "eg: SOC=mt7981 BOARD=cmcc_rax3000m-emmc $0"
 	echo "eg: SOC=mt7986 BOARD=redmi_ax6000 MULTI_LAYOUT=1 $0"
 	echo "eg: SOC=mt7986 BOARD=jdcloud_re-cp-03 $0"
+	echo "eg: SOC=mt7986 BOARD=tenhot_wr6000k $0"
 	exit 1
 fi
 

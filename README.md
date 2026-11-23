@@ -21,6 +21,42 @@ eg: SOC=mt7986 BOARD=redmi_ax6000 MULTI_LAYOUT=1 ./build.sh
 eg: SOC=mt7986 BOARD=jdcloud_re-cp-03 ./build.sh
 ```
 
+## Tenhot WR6000K
+
+### Build
+
+```sh
+SOC=mt7986 BOARD=tenhot_wr6000k ./build.sh
+```
+
+The build uses U-Boot from `uboot-mtk-20250711` and TF-A 2.13 from
+`atf-20250711`. The default build writes two images to `output/`.
+
+| Image | File |
+| --- | --- |
+| BL2 | `mt7986_tenhot_wr6000k-bl2.bin` |
+| FIP with fixed partitions | `mt7986_tenhot_wr6000k-fip-fixed-parts.bin` |
+
+The board has 512 MiB DDR4 and an MX35LF1GE4AB SPI NAND managed by NMBM.
+The fixed partition layout is `bl2` (1 MiB), `u-boot-env` (512 KiB),
+`Factory` (2 MiB), `fip` (2 MiB) and `ubi` (remaining space).
+The [TF-A defconfig](atf-20240117-bacca82a8/configs/mt7986_tenhot_wr6000k_defconfig)
+selects DDR4-2666. The hardware BOM lists DDR4-2400, so verify DDR stability
+on the board before production use.
+
+### Web recovery
+
+1. Hold Reset while powering on. Release it when the red status LED starts
+   flashing.
+2. After five flashes, the LED stays on while the recovery server runs.
+3. Connect a computer by Ethernet, set its IPv4 address to `192.168.1.2/24`
+   and open <http://192.168.1.1/>. If you changed the U-Boot network settings,
+   use the saved `ipaddr` and put the computer on the same subnet.
+
+The [board environment](uboot-mtk-20250711/board/mediatek/mt7986/tenhot_wr6000k.env)
+defines the Reset action. If `httpd` exits, the LED turns off and U-Boot
+continues startup.
+
 ---
 
 ### xiaomi-wr30u multi-layout uboot firmware compatibility
