@@ -57,6 +57,50 @@ The [board environment](uboot-mtk-20250711/board/mediatek/mt7986/tenhot_wr6000k.
 defines the Reset action. If `httpd` exits, the LED turns off and U-Boot
 continues startup.
 
+## Tenhot WR3000K V2
+
+### Build
+
+```sh
+SOC=mt7981 BOARD=tenhot_wr3000k_v2 ./build.sh
+```
+
+The build uses U-Boot from `uboot-mtk-20250711` and TF-A 2.13 from
+`atf-20250711`. The default build writes two images to `output/`.
+
+| Image | File |
+| --- | --- |
+| BL2 | `mt7981_tenhot_wr3000k_v2-bl2.bin` |
+| FIP with fixed partitions | `mt7981_tenhot_wr3000k_v2-fip-fixed-parts.bin` |
+
+The board configuration targets MT7981B, 512 MiB DDR3, SPI NAND on SPI0 CS0,
+and an MT7531 switch connected to GMAC0 via 2500BASE-X. TF-A detects the DDR3
+size at boot. The pin assignments follow the Tenbay WR3000K reference and
+need validation on a V2 board. [OpenWrt Tenbay WR3000K device tree](https://github.com/openwrt/openwrt/blob/main/target/linux/mediatek/dts/mt7981b-tenbay-wr3000k.dts)
+
+### Fixed NAND layout
+
+| Partition | Offset | Size |
+| --- | --- | --- |
+| `bl2` | `0x000000` | 1 MiB |
+| `u-boot-env` | `0x100000` | 512 KiB |
+| `factory` | `0x180000` | 2 MiB |
+| `fip` | `0x380000` | 2 MiB |
+| `ubi` | `0x580000` | Remaining NMBM logical capacity |
+
+### Web recovery
+
+1. Hold Reset while powering on. Release it when the red status LED starts
+   flashing.
+2. After five flashes, the LED stays on while the recovery server runs.
+3. Connect a computer by Ethernet, set its IPv4 address to `192.168.1.2/24`
+   and open <http://192.168.1.1/>. If you changed the U-Boot network settings,
+   use the saved `ipaddr` and put the computer on the same subnet.
+
+The [board environment](uboot-mtk-20250711/board/mediatek/mt7981/tenhot_wr3000k_v2.env)
+defines the Reset action. U-Boot uses a 128 KiB environment within the 512 KiB
+`u-boot-env` partition.
+
 ---
 
 ### xiaomi-wr30u multi-layout uboot firmware compatibility
