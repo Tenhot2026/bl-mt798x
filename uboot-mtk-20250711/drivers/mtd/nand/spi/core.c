@@ -15,6 +15,7 @@
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mtd/rawnand.h>
 #include <linux/mtd/casn.h>
 #include <linux/mtd/spinand.h>
 #include <linux/of.h>
@@ -33,9 +34,11 @@
 #include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/bug.h>
+#include <linux/mtd/rawnand.h>
 #include <linux/mtd/casn.h>
 #include <linux/mtd/spinand.h>
 #include <linux/printk.h>
+#include <linux/delay.h>
 #endif
 
 struct spinand_plat {
@@ -1252,6 +1255,134 @@ static int spinand_id_detect(struct spinand_device *spinand)
 	return ret;
 }
 
+static int spinand_onfi_read_page(struct spinand_device *spinand,
+				  unsigned int page, unsigned int offset,
+				  unsigned int len, void *buf)
+{
+	struct spi_mem_op op_load_page = SPINAND_PAGE_READ_OP(page);
+	struct spi_mem_op op_read_from_cache =
+		SPINAND_PAGE_READ_FROM_CACHE_OP(0, offset, 1, buf, len);
+	u8 status;
+	int ret;
+
+	ret = spi_mem_exec_op(spinand->slave, &op_load_page);
+	if (ret)
+		return ret;
+
+	ret = spinand_wait(spinand, &status);
+	if (ret < 0)
+		return ret;
+
+	ret = spi_mem_exec_op(spinand->slave, &op_read_from_cache);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+static int spinand_onfi_read_otp_page(struct spinand_device *spinand,
+				      unsigned int page, unsigned int offset,
+				      unsigned int len, void *buf)
+{
+	int ret, ret2;
+	u8 cfg;
+
+	ret = spinand_read_reg_op(spinand, REG_CFG, &cfg);
+	if (ret)
+		return ret;
+
+	ret = spinand_write_reg_op(spinand, REG_CFG, cfg | CFG_OTP_ENABLE);
+	if (ret)
+		goto err;
+
+	ret = spinand_onfi_read_page(spinand, page, offset, len, buf);
+
+err:
+	ret2 = spinand_write_reg_op(spinand, REG_CFG, cfg);
+	return ret ?: ret2;
+}
+
+/* copy from drivers/mtd/nand/raw/nand_base.c */
+static u16 onfi_crc16(u16 crc, u8 const *p, size_t len)
+{
+	int i;
+	while (len--) {
+		crc ^= *p++ << 8;
+		for (i = 0; i < 8; i++)
+			crc = (crc << 1) ^ ((crc & 0x8000) ? 0x8005 : 0);
+	}
+
+	return crc;
+}
+
+#define ONFI_COPIES_NUM		3
+
+static int spinand_onfi_detect(struct spinand_device *spinand)
+{
+	unsigned int pages[] = {
+		0x0,
+		0x1,	/* Generic */
+		0x4,
+	};
+	struct nand_onfi_params *p = NULL, *pbuf;
+	int ret, i, j;
+	u16 crc;
+
+	/* vmalloc_addr is required by DMA */
+	pbuf = kzalloc((sizeof(*pbuf) * ONFI_COPIES_NUM), GFP_KERNEL);
+	if (!pbuf)
+		return -ENOMEM;
+
+	for (i = 0; i < ARRAY_SIZE(pages); i++) {
+		ret = spinand_onfi_read_otp_page(spinand, pages[i], 0,
+						 sizeof(*pbuf) * ONFI_COPIES_NUM,
+						 pbuf);
+		if (ret)
+			continue; /* Ignore ? */
+
+		for (j = 0; j < ONFI_COPIES_NUM; j++) {
+			if (strncmp(pbuf[j].sig, "ONFI", 4))
+				continue;
+
+			crc = onfi_crc16(ONFI_CRC_BASE, (u8 *) &pbuf[j],
+					 (sizeof(pbuf[j]) - sizeof(pbuf[j].crc)));
+			if (crc == le16_to_cpu(pbuf[j].crc)) {
+				p = &pbuf[j];
+				goto found;
+			}
+		}
+	}
+
+	ret = -ENOTSUPP;
+	goto err_free_pbuf;
+
+found:
+	dev_info(spinand->slave->dev, "ONFI params found: manufacturer=\"%.12s\", model=\"%.20s\n",
+				p->manufacturer, p->model);
+
+	if (!strncmp((char *) p->manufacturer, "Wodposit", 8) ||
+	    !strncmp((char *) p->manufacturer, "Wooposit", 8)) {
+		if (!strncmp(p->model, "SGM7000I-S24W1GH", 16) ||
+		    !strncmp(p->model, "SGM7000I-S24W2GH", 16) ||
+		    !strncmp(p->model, "SGM7000I-S24W4GH", 16)) {
+			/* Wodposit WPS3NS01W */
+			memcpy(spinand->id.data, ((u8[]){ 0xa5, 0xa0, 0x81 }), 3);
+
+			dev_info(spinand->slave->dev, "ONFI params found: ID=%02x %02x %02x %02x\n",
+				spinand->id.data[0], spinand->id.data[1],
+				spinand->id.data[2], spinand->id.data[3]);
+
+			ret = spinand_manufacturer_match(spinand, SPINAND_READID_METHOD_OPCODE_DUMMY);
+			goto err_free_pbuf;
+		}
+	}
+
+	ret = -EOPNOTSUPP;
+err_free_pbuf:
+	kfree(pbuf);
+	return ret;
+}
+
 static int spinand_manufacturer_init(struct spinand_device *spinand)
 {
 	if (!spinand->use_casn && spinand->manufacturer->ops->init)
@@ -1802,14 +1933,24 @@ static int spinand_detect(struct spinand_device *spinand)
 		ret = spinand_reset_op(spinand);
 		if (ret)
 			goto free_casn;
+
+		ret = spinand_onfi_detect(spinand);
+		if (!ret)
+			goto found;
+
 		ret = spinand_id_detect(spinand);
-		if (ret) {
-			dev_err(dev, "unknown raw ID %*phN\n", SPINAND_MAX_ID_LEN,
-				spinand->id.data);
-			goto free_casn;
-		}
+		if (!ret)
+			goto found;
+
+		dev_err(dev, "unknown raw ID %02x %02x %02x %02x\n",
+			spinand->id.data[0], spinand->id.data[1],
+			spinand->id.data[2], spinand->id.data[3]);
+
+		ret = -ENOTSUPP;
+		goto free_casn;
 	}
 
+found:
 	if (nand->memorg.ntargets > 1 && !spinand->select_target) {
 		dev_err(dev,
 			"SPI NANDs with more than one die must implement ->select_target()\n");

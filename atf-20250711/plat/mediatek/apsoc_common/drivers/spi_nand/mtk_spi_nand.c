@@ -773,26 +773,42 @@ int spi_nand_set_data_via_pp(struct spinand_device *device,
 				 htole32(pp->pages_per_block) *
 				 htole32(pp->page_size);
 
-	switch(pp->manufactuere_id) {
-		/*
-		 * For Toshiba SPI Nand, the OOB per page in parameter page
-		 * will be half of real size
-		 */
-		case TOSHIBA_ID:
-			device->nand_dev->oob_size <<= 1;
-			break;
-		/* Almost all of MXIC NANDs except MX35LF1GE4AB use half of OOB
-		 * when internal ECC is on.
-		 */
-		case MACRONIX_ID:
-			if (strncmp(pp->device_model, "MX35LF1GE4AB", 12) != 0)
-				device->nand_dev->oob_size /= 2;
-			break;
-		case MICRON_ID:
-			/* 2-plane device */
-			if (strncmp(pp->device_model, "MT29F2G01ABAGD", 14) == 0)
-				device->nand_dev->nb_planes = 2;
-			break;
+	if (!strncmp((char *) pp->device_manufacturer, "Wodposit", 8) ||
+	    !strncmp((char *) pp->device_manufacturer, "Wooposit", 8)) {
+		// memcpy(pp->device_manufacturer, "Wodposit    ", sizeof(pp->device_manufacturer)); /* "Wooposit" is incorrect */
+		// pp->manufactuere_id = 0xa5; /* 0xea is incorrect */
+
+		device->flags |= SPI_NAND_HAS_QE_BIT;
+
+		if (!strncmp(pp->device_model, "SGM7000I-S24W1GH", 16) ||
+		    !strncmp(pp->device_model, "SGM7000I-S24W2GH", 16) ||
+		    !strncmp(pp->device_model, "SGM7000I-S24W4GH", 16)) {
+			// memcpy(pp->device_model, "WPS3NS01W           ", sizeof(pp->device_model)); /* "SGM7000I-S24W1GH" is incorrect */
+			// pp->blocks_per_lun = 1024; /* 4096 is incorrect */
+			device->nand_dev->size = 128 * 1024 * 1024;
+		}
+	} else {
+		switch(pp->manufactuere_id) {
+			/*
+			* For Toshiba SPI Nand, the OOB per page in parameter page
+			* will be half of real size
+			*/
+			case TOSHIBA_ID:
+				device->nand_dev->oob_size <<= 1;
+				break;
+			/* Almost all of MXIC NANDs except MX35LF1GE4AB use half of OOB
+			* when internal ECC is on.
+			*/
+			case MACRONIX_ID:
+				if (strncmp(pp->device_model, "MX35LF1GE4AB", 12) != 0)
+					device->nand_dev->oob_size /= 2;
+				break;
+			case MICRON_ID:
+				/* 2-plane device */
+				if (strncmp(pp->device_model, "MT29F2G01ABAGD", 14) == 0)
+					device->nand_dev->nb_planes = 2;
+				break;
+		}
 	}
 
 	NOTICE("SPI_NAND parses attributes from parameter page.\n");
