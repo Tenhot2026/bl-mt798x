@@ -1,0 +1,54 @@
+name: Tenhot firmware release
+
+on:
+  push:
+    branches:
+      - master
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bison build-essential device-tree-compiler flex gcc-aarch64-linux-gnu \
+            libssl-dev python3
+
+      - name: Build firmware for both boards
+        run: |
+          while read -r soc board; do
+            SOC="$soc" BOARD="$board" FIXED_MTDPARTS=1 MULTI_LAYOUT=0 ./build.sh
+            test -s "output/${soc}_${board}-bl2.bin"
+            test -s "output/${soc}_${board}-fip-fixed-parts.bin"
+          done <<'BOARDS'
+          mt7986 tenhot_wr6000k
+          mt7981 tenhot_wr3000k_v2
+          BOARDS
+
+          cd output
+          sha256sum ./*.bin > SHA256SUMS
+
+      - name: Publish firmware release
+        working-directory: output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="tenhot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" ./*.bin SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Tenhot firmware ${GITHUB_SHA:0:12}" \
+            --notes "Automated BL2 and FIP builds for WR6000K and WR3000K V2 from commit $GITHUB_SHA."
