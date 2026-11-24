@@ -7,4 +7,5 @@ spinand-objs += etron.o
 spinand-objs += fmsh.o
 spinand-objs += foresee.o
 spinand-objs += gsto.o
+spinand-objs += wodposit.o
 obj-$(CONFIG_MTD_SPI_NAND) += spinand.o
